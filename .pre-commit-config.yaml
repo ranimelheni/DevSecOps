@@ -1,0 +1,34 @@
+repos:
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.24.2
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/semgrep/pre-commit
+    rev: v1.185.0
+    hooks:
+      - id: semgrep
+        name: Semgrep - Python Security Analysis
+        types: [python]
+        args:
+          - --config
+          - p/python
+          - --error
+          - --skip-unknown-extensions
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      # Detect private cryptographic keys
+      - id: detect-private-key
+
+      # Prevent excessively large files
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+
+      # Validate YAML configuration files
+      - id: check-yaml
+
+      # Detect unresolved Git merge conflicts
+      - id: check-merge-conflict
