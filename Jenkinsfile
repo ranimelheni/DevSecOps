@@ -44,6 +44,9 @@ pipeline {
             )
         )
     }
+    triggers {
+        githubPush()
+    }
 
     stages {
 
