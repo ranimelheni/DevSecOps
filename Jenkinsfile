@@ -1,13 +1,12 @@
-
 // =============================================================================
-// Pipeline DevSecOps - Secure Notes API
-// Plugins requis : Pipeline, Docker Pipeline, JUnit
-// Prerequis : agent Linux avec Docker utilisable par Jenkins
+// DevSecOps Pipeline - Secure Notes API
+// Required plugins : Pipeline, Docker Pipeline, JUnit, GitHub
+// Prerequisites    : Linux agent with Docker usable by the Jenkins user
 // =============================================================================
 
-// Contrôle du comportement des security gates :
-// ENFORCE_GATES = true  -> un échec bloque le build
-// ENFORCE_GATES = false -> un échec marque le build UNSTABLE et continue
+// Security gate behaviour:
+//   ENFORCE_GATES = true  -> a failed check fails the build
+//   ENFORCE_GATES = false -> a failed check marks the build UNSTABLE and continues
 def gate(String name, Closure body) {
     if (params.ENFORCE_GATES == null || params.ENFORCE_GATES) {
         body()
@@ -15,7 +14,7 @@ def gate(String name, Closure body) {
         catchError(
             buildResult: 'UNSTABLE',
             stageResult: 'UNSTABLE',
-            message: "${name} : constats non bloquants (ENFORCE_GATES=false)"
+            message: "${name}: non-blocking findings (ENFORCE_GATES=false)"
         ) {
             body()
         }
@@ -23,20 +22,27 @@ def gate(String name, Closure body) {
 }
 
 pipeline {
+
     agent any
+
+    // Automatic trigger on GitHub push (needs the GitHub plugin + webhook)
+    triggers {
+        githubPush()
+    }
 
     parameters {
         booleanParam(
             name: 'ENFORCE_GATES',
             defaultValue: true,
-            description: 'true = les contrôles bloquent le build ; false = rapport seulement (UNSTABLE)'
+            description: 'true = checks block the build; false = report only (UNSTABLE)'
         )
     }
 
     options {
         timestamps()
-        timeout(time: 10, unit: 'MINUTES')
+        timeout(time: 20, unit: 'MINUTES')
         disableConcurrentBuilds()
+        skipDefaultCheckout(true)
         buildDiscarder(
             logRotator(
                 numToKeepStr: '20',
@@ -44,31 +50,27 @@ pipeline {
             )
         )
     }
-    triggers {
-        githubPush()
-    }
 
     stages {
 
         // ---------------------------------------------------------------------
-        // 1. Checkout du code source
+        // 1. Checkout + project structure check
         // ---------------------------------------------------------------------
         stage('Checkout') {
             steps {
                 checkout scm
 
-                echo 'Repository checked out successfully.'
-
                 sh '''
                     set -eu
 
-                    echo "Current directory:"
-                    pwd
-
-                    echo "Checking project structure..."
-
+                    echo "Verifying project structure..."
                     test -f requirements.txt
+                    test -f requirements-dev.txt
                     test -d app
+
+                    # All reports go here and are archived at the end
+                    rm -rf reports
+                    mkdir -p reports
 
                     echo "Project structure verified."
                 '''
@@ -76,7 +78,87 @@ pipeline {
         }
 
         // ---------------------------------------------------------------------
-        // 2. Tests automatisés avec pytest et vérification de couverture
+        // 2. Secret scanning - Gitleaks (fast, so it runs first)
+        // ---------------------------------------------------------------------
+        stage('Secret Scanning - Gitleaks') {
+            agent {
+                docker {
+                    image 'zricethezav/gitleaks:v8.24.2'
+                    reuseNode true
+                    args '--entrypoint='
+                }
+            }
+            steps {
+                script {
+                    gate('Gitleaks') {
+                        sh '''
+                            set -eu
+
+                            # Avoid git "dubious ownership" error inside the container
+                            export HOME=/tmp
+                            git config --global --add safe.directory "$PWD"
+
+                            echo "Starting Gitleaks scan (full git history)..."
+
+                            gitleaks detect \
+                                --source . \
+                                --redact \
+                                --report-format json \
+                                --report-path reports/gitleaks-report.json \
+                                --exit-code 1
+
+                            echo "Gitleaks scan completed: no secrets found."
+                        '''
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. SAST - Semgrep
+        // ---------------------------------------------------------------------
+        stage('SAST - Semgrep') {
+            agent {
+                docker {
+                    image 'semgrep/semgrep:1.185.0'
+                    reuseNode true
+                    args '--entrypoint='
+                }
+            }
+            steps {
+                script {
+                    gate('Semgrep') {
+                        sh '''
+                            set -eu
+
+                            export HOME=/tmp
+
+                            echo "Starting Semgrep SAST scan..."
+
+                            # Findings are printed in the console AND saved as JSON/SARIF.
+                            # --error makes the command fail when findings exist.
+                            semgrep scan \
+                                --config p/python \
+                                --config p/owasp-top-ten \
+                                --config p/secrets \
+                                --metrics=off \
+                                --exclude tests \
+                                --exclude .git \
+                                --exclude reports \
+                                --json-output=reports/semgrep-report.json \
+                                --sarif-output=reports/semgrep-report.sarif \
+                                --error \
+                                .
+
+                            echo "Semgrep scan completed: no findings."
+                        '''
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 4. Tests + coverage - pytest
         // ---------------------------------------------------------------------
         stage('Tests - pytest') {
             agent {
@@ -85,7 +167,6 @@ pipeline {
                     reuseNode true
                 }
             }
-
             steps {
                 script {
                     gate('Tests') {
@@ -100,13 +181,97 @@ pipeline {
                             pip install --user -q -r requirements-dev.txt coverage
 
                             echo "Running tests..."
-                            coverage run -m pytest -q --junitxml=junit.xml
+                            coverage run -m pytest -q --junitxml=reports/junit.xml
 
                             echo "Generating coverage report..."
-                            coverage xml -o coverage.xml
+                            coverage xml -o reports/coverage.xml
 
-                            echo "Checking test coverage..."
+                            echo "Checking coverage threshold..."
                             coverage report --fail-under=80
+                        '''
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 5. SCA - known vulnerabilities in Python dependencies (pip-audit)
+        // ---------------------------------------------------------------------
+        stage('SCA - pip-audit') {
+            agent {
+                docker {
+                    image 'python:3.12-slim'
+                    reuseNode true
+                }
+            }
+            steps {
+                script {
+                    gate('pip-audit') {
+                        sh '''#!/bin/bash
+                            set -euo pipefail
+
+                            export HOME=/tmp
+                            export PATH="$PATH:/tmp/.local/bin"
+                            export PIP_DISABLE_PIP_VERSION_CHECK=1
+
+                            pip install --user -q pip-audit
+
+                            echo "Auditing dependencies..."
+
+                            # 1st run: JSON report (never fails)
+                            pip-audit -r requirements.txt \
+                                --progress-spinner off \
+                                -f json -o reports/pip-audit.json || true
+
+                            # 2nd run: readable console output, fails if vulnerable
+                            pip-audit -r requirements.txt --progress-spinner off
+                        '''
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 6. SBOM (CycloneDX) + vulnerability/misconfiguration scan - Trivy
+        // ---------------------------------------------------------------------
+        stage('SBOM & Trivy') {
+            agent {
+                docker {
+                    image 'aquasec/trivy:0.58.1'
+                    reuseNode true
+                    args '--entrypoint='
+                }
+            }
+            steps {
+                script {
+                    gate('Trivy') {
+                        sh '''
+                            set -eu
+
+                            export HOME=/tmp
+                            export TRIVY_CACHE_DIR=/tmp/trivy-cache
+
+                            echo "Generating SBOM (CycloneDX)..."
+                            trivy fs \
+                                --skip-dirs reports --skip-dirs .git \
+                                --format cyclonedx \
+                                --output reports/sbom.cdx.json .
+
+                            echo "JSON report (never fails)..."
+                            trivy fs \
+                                --skip-dirs reports --skip-dirs .git \
+                                --scanners vuln,misconfig \
+                                --severity HIGH,CRITICAL --ignore-unfixed \
+                                --format json --output reports/trivy-report.json \
+                                --exit-code 0 .
+
+                            echo "Console report (fails on HIGH/CRITICAL)..."
+                            trivy fs \
+                                --skip-dirs reports --skip-dirs .git \
+                                --scanners vuln,misconfig \
+                                --severity HIGH,CRITICAL --ignore-unfixed \
+                                --format table \
+                                --exit-code 1 .
                         '''
                     }
                 }
@@ -114,30 +279,33 @@ pipeline {
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Reports are always published, even when a gate fails
+    // -------------------------------------------------------------------------
     post {
         always {
             junit(
                 allowEmptyResults: true,
-                testResults: 'junit.xml'
+                testResults: 'reports/junit.xml'
             )
 
             archiveArtifacts(
-                artifacts: 'junit.xml, coverage.xml',
+                artifacts: 'reports/**',
                 allowEmptyArchive: true,
                 fingerprint: true
             )
         }
 
         success {
-            echo 'SUCCESS: Checkout and pytest completed.'
+            echo 'SUCCESS: secrets, SAST, tests, SCA and SBOM/Trivy all passed.'
         }
 
         unstable {
-            echo 'UNSTABLE: A check failed, but ENFORCE_GATES=false.'
+            echo 'UNSTABLE: at least one check failed but ENFORCE_GATES=false. Review the archived reports.'
         }
 
         failure {
-            echo 'FAILED: Check the Jenkins Console Output.'
+            echo 'FAILED: a security gate or test blocked the pipeline. See the console output and archived reports.'
         }
     }
 }
