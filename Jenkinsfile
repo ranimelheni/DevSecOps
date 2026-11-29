@@ -314,16 +314,21 @@ pipeline {
                             echo "Uploading Semgrep SARIF to GitHub..."
                             COMMIT_SHA=$(git rev-parse HEAD)
 
-                            BRANCH="${BRANCH_NAME:-${GIT_LOCAL_BRANCH:-${GIT_BRANCH:-}}}"
+                            BRANCH="${BRANCH_NAME:-}"
+                            if [ -z "$BRANCH" ]; then
+                                BRANCH="${GIT_LOCAL_BRANCH:-}"
+                            fi
+                            if [ -z "$BRANCH" ]; then
+                                BRANCH="${GIT_BRANCH:-}"
+                            fi
 
-                            # Supprimer le préfixe origin/ si présent
+                            # Supprimer origin/ si présent
                             BRANCH="${BRANCH#origin/}"
 
                             if [ -z "$BRANCH" ]; then
                                 echo "ERROR: Could not determine Git branch."
-                                echo "BRANCH_NAME=$BRANCH_NAME"
-                                echo "GIT_BRANCH=$GIT_BRANCH"
-                                echo "GIT_LOCAL_BRANCH=$GIT_LOCAL_BRANCH"
+                                echo "Available Jenkins Git variables:"
+                                env | grep -E '^(BRANCH_NAME|GIT_BRANCH|GIT_LOCAL_BRANCH)=' || true
                                 exit 1
                             fi
 
