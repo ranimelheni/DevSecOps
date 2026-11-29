@@ -2,7 +2,7 @@
 // DevSecOps Pipeline - Secure Notes API
 // Required plugins : Pipeline, Docker Pipeline, JUnit, GitHub
 // Prerequisites    : Linux agent with Docker usable by the Jenkins user
-//                    python3, gzip, base64, curl on the agent (SARIF upload)
+//                    gzip, base64, curl on the agent (SARIF upload)
 //                    Jenkins credential 'github-token' (secret text, security_events: write)
 // =============================================================================
 
@@ -298,6 +298,7 @@ pipeline {
             )
 
             // Upload Semgrep SARIF to GitHub Code Scanning
+            // (no Python needed: only gzip, base64 and curl)
             script {
                 if (fileExists('reports/semgrep-report.sarif')) {
 
@@ -312,49 +313,35 @@ pipeline {
                             set -eu
 
                             echo "Uploading Semgrep SARIF to GitHub..."
-  
 
                             COMMIT_SHA=$(git rev-parse HEAD)
                             GIT_REF="refs/heads/main"
 
-                            export COMMIT_SHA GIT_REF
-
                             echo "Commit: $COMMIT_SHA"
-                            echo "Branch: main"
                             echo "Git reference: $GIT_REF"
 
-                            # Compress and encode SARIF
+                            # Compress and encode SARIF (base64 output is JSON-safe)
                             gzip -c reports/semgrep-report.sarif \
                                 | base64 -w0 > /tmp/semgrep-sarif.b64
 
-                            # Build GitHub API payload
-                            python3 - <<'PY'
-            import json
-            import os
-
-            with open("/tmp/semgrep-sarif.b64") as f:
-            sarif = f.read()
-
-            payload = {
-            "commit_sha": os.environ["COMMIT_SHA"],
-            "ref": os.environ["GIT_REF"],
-            "sarif": sarif,
-            "tool_name": "Semgrep"
-            }
-
-            with open("/tmp/sarif-upload.json", "w") as f:
-            json.dump(payload, f)
-            PY
+                            # Build GitHub API payload with printf (printf is a shell
+                            # builtin, so a large SARIF does not hit the argument limit)
+                            printf '{"commit_sha":"%s","ref":"%s","sarif":"%s","tool_name":"Semgrep"}' \
+                                "$COMMIT_SHA" \
+                                "$GIT_REF" \
+                                "$(cat /tmp/semgrep-sarif.b64)" \
+                                > /tmp/sarif-upload.json
 
                             # Upload to GitHub
                             curl --fail-with-body -sS \
                                 -X POST \
                                 -H "Accept: application/vnd.github+json" \
                                 -H "Authorization: Bearer $GITHUB_TOKEN" \
-                                -H "X-GitHub-Api-Version: 2026-03-10" \
+                                -H "X-GitHub-Api-Version: 2022-11-28" \
                                 https://api.github.com/repos/ranimelheni/DevSecOps/code-scanning/sarifs \
                                 -d @/tmp/sarif-upload.json
 
+                            echo
                             echo "SARIF upload request completed."
 
                             rm -f /tmp/semgrep-sarif.b64 /tmp/sarif-upload.json
