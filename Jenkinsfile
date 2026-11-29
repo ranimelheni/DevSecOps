@@ -314,21 +314,26 @@ pipeline {
                             echo "Uploading Semgrep SARIF to GitHub..."
                             COMMIT_SHA=$(git rev-parse HEAD)
 
-                            BRANCH=$(git branch --show-current)
+                            BRANCH="${BRANCH_NAME:-${GIT_LOCAL_BRANCH:-${GIT_BRANCH:-}}}"
 
-                            if [ -z "$BRANCH" ]; then
-                                BRANCH="${GIT_BRANCH:-}"
-                                BRANCH="${BRANCH#origin/}"
-                            fi
+                            # Supprimer le préfixe origin/ si présent
+                            BRANCH="${BRANCH#origin/}"
 
                             if [ -z "$BRANCH" ]; then
                                 echo "ERROR: Could not determine Git branch."
+                                echo "BRANCH_NAME=$BRANCH_NAME"
+                                echo "GIT_BRANCH=$GIT_BRANCH"
+                                echo "GIT_LOCAL_BRANCH=$GIT_LOCAL_BRANCH"
                                 exit 1
                             fi
 
-                            GIT_REF="refs/heads/$BRANCH"
+                            GIT_REF="refs/heads/${BRANCH}"
 
                             export COMMIT_SHA GIT_REF
+
+                            echo "Commit: $COMMIT_SHA"
+                            echo "Branch: $BRANCH"
+                            echo "Git reference: $GIT_REF"
 
                             # Compress and encode SARIF
                             gzip -c reports/semgrep-report.sarif \
