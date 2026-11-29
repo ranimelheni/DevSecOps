@@ -312,32 +312,15 @@ pipeline {
                             set -eu
 
                             echo "Uploading Semgrep SARIF to GitHub..."
+  
+
                             COMMIT_SHA=$(git rev-parse HEAD)
-
-                            BRANCH="${BRANCH_NAME:-}"
-                            if [ -z "$BRANCH" ]; then
-                                BRANCH="${GIT_LOCAL_BRANCH:-}"
-                            fi
-                            if [ -z "$BRANCH" ]; then
-                                BRANCH="${GIT_BRANCH:-}"
-                            fi
-
-                            # Supprimer origin/ si présent
-                            BRANCH="${BRANCH#origin/}"
-
-                            if [ -z "$BRANCH" ]; then
-                                echo "ERROR: Could not determine Git branch."
-                                echo "Available Jenkins Git variables:"
-                                env | grep -E '^(BRANCH_NAME|GIT_BRANCH|GIT_LOCAL_BRANCH)=' || true
-                                exit 1
-                            fi
-
-                            GIT_REF="refs/heads/${BRANCH}"
+                            GIT_REF="refs/heads/main"
 
                             export COMMIT_SHA GIT_REF
 
                             echo "Commit: $COMMIT_SHA"
-                            echo "Branch: $BRANCH"
+                            echo "Branch: main"
                             echo "Git reference: $GIT_REF"
 
                             # Compress and encode SARIF
