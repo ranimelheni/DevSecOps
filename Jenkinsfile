@@ -2,6 +2,8 @@
 // DevSecOps Pipeline - Secure Notes API
 // Required plugins : Pipeline, Docker Pipeline, JUnit, GitHub
 // Prerequisites    : Linux agent with Docker usable by the Jenkins user
+//                    python3, gzip, base64, curl on the agent (SARIF upload)
+//                    Jenkins credential 'github-token' (secret text, security_events: write)
 // =============================================================================
 
 // Security gate behaviour:
@@ -294,6 +296,82 @@ pipeline {
                 allowEmptyArchive: true,
                 fingerprint: true
             )
+
+            // Upload Semgrep SARIF to GitHub Code Scanning
+            script {
+                if (fileExists('reports/semgrep-report.sarif')) {
+
+                    withCredentials([
+                        string(
+                            credentialsId: 'github-token',
+                            variable: 'GITHUB_TOKEN'
+                        )
+                    ]) {
+
+                        sh '''
+                            set -eu
+
+                            echo "Uploading Semgrep SARIF to GitHub..."
+                            COMMIT_SHA=$(git rev-parse HEAD)
+
+                            BRANCH=$(git branch --show-current)
+
+                            if [ -z "$BRANCH" ]; then
+                                BRANCH="${GIT_BRANCH:-}"
+                                BRANCH="${BRANCH#origin/}"
+                            fi
+
+                            if [ -z "$BRANCH" ]; then
+                                echo "ERROR: Could not determine Git branch."
+                                exit 1
+                            fi
+
+                            GIT_REF="refs/heads/$BRANCH"
+
+                            export COMMIT_SHA GIT_REF
+
+                            # Compress and encode SARIF
+                            gzip -c reports/semgrep-report.sarif \
+                                | base64 -w0 > /tmp/semgrep-sarif.b64
+
+                            # Build GitHub API payload
+                            python3 - <<'PY'
+            import json
+            import os
+
+            with open("/tmp/semgrep-sarif.b64") as f:
+            sarif = f.read()
+
+            payload = {
+            "commit_sha": os.environ["COMMIT_SHA"],
+            "ref": os.environ["GIT_REF"],
+            "sarif": sarif,
+            "tool_name": "Semgrep"
+            }
+
+            with open("/tmp/sarif-upload.json", "w") as f:
+            json.dump(payload, f)
+            PY
+
+                            # Upload to GitHub
+                            curl --fail-with-body -sS \
+                                -X POST \
+                                -H "Accept: application/vnd.github+json" \
+                                -H "Authorization: Bearer $GITHUB_TOKEN" \
+                                -H "X-GitHub-Api-Version: 2026-03-10" \
+                                https://api.github.com/repos/ranimelheni/DevSecOps/code-scanning/sarifs \
+                                -d @/tmp/sarif-upload.json
+
+                            echo "SARIF upload request completed."
+
+                            rm -f /tmp/semgrep-sarif.b64 /tmp/sarif-upload.json
+                        '''
+                    }
+
+                } else {
+                    echo "SARIF report not found. Upload skipped."
+                }
+            }
         }
 
         success {
