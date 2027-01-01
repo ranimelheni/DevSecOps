@@ -315,7 +315,7 @@ pipeline {
                             echo "Uploading Semgrep SARIF to GitHub..."
 
                             COMMIT_SHA=$(git rev-parse HEAD)
-                            GIT_REF="refs/heads/main"
+                            GIT_REF="refs/heads/my-work"
 
                             echo "Commit: $COMMIT_SHA"
                             echo "Git reference: $GIT_REF"
