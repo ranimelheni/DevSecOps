@@ -308,6 +308,26 @@ pipeline {
                 sh 'docker push localhost:5000/notes-api:$BUILD_NUMBER'
             }
         }
+        stage('Sign Image - Cosign') {
+            when { expression { currentBuild.currentResult == 'SUCCESS' } }
+            steps {
+                withCredentials([
+                    file(credentialsId: 'cosign-key', variable: 'KEY_FILE'),
+                    file(credentialsId: 'cosign-pub', variable: 'PUB_FILE'),
+                    string(credentialsId: 'cosign-password', variable: 'COSIGN_PASSWORD')
+                ]) {
+                    sh '''
+                        export COSIGN_PRIVATE_KEY="$(cat "$KEY_FILE")"
+                        export COSIGN_PUBLIC_KEY="$(cat "$PUB_FILE")"
+                        IMAGE=$(docker inspect --format='{{index .RepoDigests 0}}' localhost:5000/notes-api:$BUILD_NUMBER)
+                        COSIGN="docker run --rm --network host -e COSIGN_PRIVATE_KEY -e COSIGN_PUBLIC_KEY -e COSIGN_PASSWORD ghcr.io/sigstore/cosign/cosign:v2.4.1"
+
+                        $COSIGN sign --yes --tlog-upload=false --key env://COSIGN_PRIVATE_KEY $IMAGE
+                        $COSIGN verify --insecure-ignore-tlog=true --key env://COSIGN_PUBLIC_KEY $IMAGE
+                    '''
+                }
+            }
+        }
         stage('SBOM - Syft') {
             steps {
                 sh '''
