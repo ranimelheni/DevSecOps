@@ -308,6 +308,17 @@ pipeline {
                 sh 'docker push localhost:5000/notes-api:$BUILD_NUMBER'
             }
         }
+        stage('SBOM - Syft') {
+            steps {
+                sh '''
+                    docker run --rm \
+                        -v /var/run/docker.sock:/var/run/docker.sock \
+                        anchore/syft:v1.18.1 \
+                        docker:localhost:5000/notes-api:$BUILD_NUMBER \
+                        -o cyclonedx-json > reports/sbom-image.cdx.json
+                '''
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
