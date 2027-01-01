@@ -319,6 +319,20 @@ pipeline {
                 '''
             }
         }
+        stage('Publish SBOM') {
+            steps {
+                withCredentials([string(credentialsId: 'dtrack-api-key', variable: 'DT_KEY')]) {
+                    sh '''
+                        curl --fail-with-body -X POST http://172.17.0.1:8082/api/v1/bom \
+                            -H "X-Api-Key: $DT_KEY" \
+                            -F autoCreate=true \
+                            -F projectName=notes-api \
+                            -F projectVersion=$BUILD_NUMBER \
+                            -F bom=@reports/sbom-image.cdx.json
+                    '''
+                }
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
