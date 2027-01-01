@@ -1,0 +1,12 @@
+bcrypt
+email-validator
+fastapi
+httpx
+pre-commit
+psycopg
+pydantic-settings
+pyjwt
+pytest
+python-multipart
+sqlalchemy
+uvicorn

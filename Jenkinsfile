@@ -78,6 +78,11 @@ pipeline {
                 '''
             }
         }
+        stage('Dependency Allow-list') {
+            steps {
+                sh 'bash scripts/check-deps.sh'
+            }
+        }
 
         // ---------------------------------------------------------------------
         // 2. Secret scanning - Gitleaks (fast, so it runs first)
