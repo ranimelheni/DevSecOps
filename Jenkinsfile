@@ -279,6 +279,35 @@ pipeline {
                 }
             }
         }
+        stage('Build Image') {
+            steps {
+                sh 'docker build -t localhost:5000/notes-api:$BUILD_NUMBER .'
+            }
+        }
+
+        stage('Image Scan - Trivy') {
+            steps {
+                script {
+                    gate('Image scan') {
+                        sh 'docker save -o image.tar localhost:5000/notes-api:$BUILD_NUMBER'
+                        docker.image('aquasec/trivy:0.58.1').inside('--entrypoint=') {
+                            sh '''
+                                export HOME=/tmp
+                                trivy image --input image.tar \
+                                    --severity HIGH,CRITICAL --ignore-unfixed \
+                                    --exit-code 1
+                            '''
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Push Image') {
+            steps {
+                sh 'docker push localhost:5000/notes-api:$BUILD_NUMBER'
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
