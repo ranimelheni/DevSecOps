@@ -9,7 +9,7 @@ from .security import create_access_token, get_current_user, hash_password, veri
 
 Base.metadata.create_all(bind=engine)  # fine for a demo; use Alembic migrations in production
 
-app = FastAPI(title="Secure Notes API", version="0.1.0", debug=True)
+app = FastAPI(title="Secure Notes API", version="0.1.0", debug=False)
 
 
 @app.get("/health", tags=["ops"])

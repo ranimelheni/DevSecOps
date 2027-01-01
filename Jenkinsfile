@@ -147,7 +147,7 @@ pipeline {
                             semgrep scan \
                                 --config p/python \
                                 --config p/owasp-top-ten \
-                                --config p/secrets \
+                                --config p/secrets --config .semgrep/custom.yml \
                                 --metrics=off \
                                 --exclude tests \
                                 --exclude .git \
