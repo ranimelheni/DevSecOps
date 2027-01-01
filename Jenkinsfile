@@ -328,6 +328,16 @@ pipeline {
                 }
             }
         }
+        stage('Deploy') {
+            steps {
+                withCredentials([file(credentialsId: 'cosign-pub', variable: 'PUB_FILE')]) {
+                    sh '''
+                        export COSIGN_PUBLIC_KEY="$(cat "$PUB_FILE")"
+                        bash scripts/deploy.sh localhost:5000/notes-api:$BUILD_NUMBER
+                    '''
+                }
+            }
+        }
         stage('SBOM - Syft') {
             steps {
                 sh '''
